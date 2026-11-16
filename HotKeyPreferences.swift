@@ -109,7 +109,7 @@ final class HotKeyPreferences: ObservableObject {
     @Published private(set) var automaticallyPositionsDock: Bool = true
     /// 是否根据在线外接显示器自动控制程序坞隐藏；新功能默认关闭，避免升级后改变用户原有设置。
     @Published private(set) var automaticallyControlsDockAutohide: Bool = false
-    /// 是否尝试阻止底部程序坞移到外接屏；仅针对 Dock 的实验性过滤默认关闭，需用户主动验证效果。
+    /// 是否限制外接屏底边以防止底部程序坞移屏；实验功能默认关闭，并支持召回到内建屏。
     @Published private(set) var locksDockToBuiltInDisplay: Bool = false
 
     private init() {

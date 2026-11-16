@@ -50,7 +50,7 @@ private struct DockDisplayLockSetting: View {
                 get: { prefs.locksDockToBuiltInDisplay },
                 set: { prefs.updateLocksDockToBuiltInDisplay($0) }
             ))
-            Text("请先把底部程序坞移回 MacBook 屏幕再开启。合盖、单屏或休眠时暂停；不会自动搬回已经移走的程序坞")
+            Text("开启时尝试将底部程序坞移回内建屏，也可手动召回。召回会短暂移动鼠标，手动操作即取消。外接屏独立底边保留 4 点防误触区；合盖、单屏或休眠时暂停")
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -66,7 +66,12 @@ private struct DockDisplayLockSetting: View {
                     if controller.canRetry {
                         Button("重试屏幕保护") { DockPositionController.shared.retry() }
                     }
-                    Button("检查监听") { controller.inspectEvents() }
+                    Button(controller.isMovingDock ? "正在移回…" : "移回内建屏") {
+                        controller.moveDockToBuiltInDisplay()
+                    }
+                    .disabled(!controller.canMoveDock || controller.isMovingDock)
+                    Button("检查位置") { controller.inspectEvents() }
+                        .disabled(controller.isMovingDock)
                 }
                 if !controller.diagnosticText.isEmpty {
                     Text(controller.diagnosticText)

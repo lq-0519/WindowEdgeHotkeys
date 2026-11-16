@@ -38,7 +38,7 @@ final class DockPositionController: NSObject, ObservableObject {
     private let lidMonitor = LidStateMonitor()
     /// 与快捷键共享窗口控制器；外接屏重新连接或用户快捷键会取消旧的批量铺满。
     private let windowController = WindowEdgeController.shared
-    /// 屏幕保护复用本控制器的硬件检测；独立管理 Dock 进程级事件过滤及实验状态。
+    /// 屏幕保护复用本控制器的硬件检测；独立管理系统边缘事件过滤、内建屏召回及实验状态。
     private let dockDisplayLockController = DockDisplayLockController.shared
     /// 记录 Core Graphics 回调是否注册成功，用于成对注销。
     private var displayCallbackRegistered = false
