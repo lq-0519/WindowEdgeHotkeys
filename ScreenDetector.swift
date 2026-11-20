@@ -84,7 +84,7 @@ enum ScreenDetector {
     }
 
     /// 读取 Dock 自身 AXList 的实际矩形并转换为 Cocoa 坐标，不遍历图标或读取窗口标题、内容。
-    /// 供布局、按需位置检查和召回验收使用；复用现有辅助功能授权，不弹窗、不建立轮询。
+    /// 供窗口布局避让 Dock 使用；复用现有辅助功能授权，不弹窗、不建立轮询。
     /// 查询有超时上限；权限缺失、Dock 尚未就绪、类型错误或多个列表无法确定时返回 nil。
     static func visibleDockFrame() -> CGRect? {
         guard AXIsProcessTrusted(),
