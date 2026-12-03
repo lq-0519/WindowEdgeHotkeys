@@ -1,8 +1,10 @@
 import Carbon
 import Foundation
 
-enum HotKeyAction: Hashable {
+enum HotKeyAction: Hashable, CaseIterable {
     case smartLayout
+    /// 把前台窗口移到鼠标所在屏，保留窗口宽度并铺满可用高度。
+    case maximizeHeight
 }
 
 final class HotKeyManager {
@@ -38,14 +40,16 @@ final class HotKeyManager {
         reloadHotKeys()
     }
 
-    private func register(action: HotKeyAction, keyCode: UInt32, modifiers: UInt32) {
+    /// 注册成功后才建立事件到动作的映射；失败返回给设置页，便于重新录制被占用的组合键。
+    private func register(action: HotKeyAction, keyCode: UInt32, modifiers: UInt32) -> Bool {
         var hotKeyRef: EventHotKeyRef?
         let hotKeyID = EventHotKeyID(signature: OSType(Self.signature), id: nextHotKeyID)
         let status = RegisterEventHotKey(keyCode, modifiers, hotKeyID, GetApplicationEventTarget(), 0, &hotKeyRef)
-        guard status == noErr, let hotKeyRef else { return }
+        guard status == noErr, let hotKeyRef else { return false }
         actionByHotKeyID[nextHotKeyID] = action
         nextHotKeyID += 1
         hotKeyRefs.append(hotKeyRef)
+        return true
     }
 
     @objc private func preferencesChanged() {
@@ -59,10 +63,21 @@ final class HotKeyManager {
         hotKeyRefs.removeAll()
         actionByHotKeyID.removeAll()
         nextHotKeyID = 1
+        let prefs = HotKeyPreferences.shared
+        // 录制期间释放已有全局绑定，使按下另一个动作的组合键也能进入录制控件。
+        guard prefs.recordingAction == nil else { return }
+        var registered = Set<HotKeySetting>()
+        var unavailable = Set<HotKeyAction>()
         for action in HotKeyAction.allCases {
-            let setting = HotKeyPreferences.shared.setting(for: action)
-            register(action: action, keyCode: setting.keyCode, modifiers: setting.modifiers)
+            let setting = prefs.setting(for: action)
+            // 升级前保存的智能布局快捷键可能等于新增动作的默认值，优先注册原有动作。
+            if !registered.contains(setting), register(action: action, keyCode: setting.keyCode, modifiers: setting.modifiers) {
+                registered.insert(setting)
+            } else {
+                unavailable.insert(action)
+            }
         }
+        prefs.unavailableActions = unavailable
     }
 
     private func handleHotKeyPressed(id: UInt32) {

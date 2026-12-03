@@ -105,6 +105,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch action {
         case .smartLayout:
             performSmartLayout()
+        case .maximizeHeight:
+            controller.maximizeHeight()
         }
     }
 

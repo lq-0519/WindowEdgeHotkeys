@@ -32,6 +32,9 @@ struct SettingsView: View {
         }
         // 与设置窗口最小内容尺寸一致，允许上下缩小窗口并通过滚动访问全部设置。
         .frame(minWidth: 520, minHeight: 420)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            prefs.recordingAction = nil
+        }
     }
 }
 
@@ -106,7 +109,7 @@ private struct DesignatedDisplaySetting: View {
                     screenNames = ScreenDetector.connectedScreenNames()
                 }
             }
-            Text("在此显示器上按配置留白；其它显示器铺满可用区域")
+            Text("智能布局在此显示器上按配置留白，在其它显示器上铺满可用区域")
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .padding(.leading, 172)
@@ -143,7 +146,7 @@ private struct ExcludedAppsSetting: View {
                 Spacer()
                 Button("添加应用…") { addApp() }
             }
-            Text("自动铺满会完整跳过这些应用；快捷键沿用原有排除规则")
+            Text("自动铺满会跳过这些应用。智能布局仅在跨屏时移动窗口。最大化高度照常生效。")
                 .font(.caption)
                 .foregroundColor(.secondary)
 
@@ -185,7 +188,7 @@ private struct AlwaysFullscreenAppsSetting: View {
                 Spacer()
                 Button("添加应用…") { addApp() }
             }
-            Text("这些应用无论在哪个显示器都铺满可用区域，不留白")
+            Text("智能布局会将这些应用铺满显示器可用区域。最大化高度仍保留窗口宽度。")
                 .font(.caption)
                 .foregroundColor(.secondary)
 
@@ -327,10 +330,12 @@ private struct LoginItemSetting: View {
 private struct HotKeyRow: View {
     let action: HotKeyAction
     @ObservedObject var prefs: HotKeyPreferences
-    @State private var isRecording = false
+    /// 录制或恢复默认遇到重复绑定时提示用户，本行仍显示上次成功保存的组合。
+    @State private var showsConflict = false
 
     var body: some View {
         let setting = prefs.setting(for: action)
+        let isRecording = prefs.recordingAction == action
         HStack(spacing: 12) {
             Text(action.title)
                 .frame(width: 160, alignment: .leading)
@@ -338,23 +343,37 @@ private struct HotKeyRow: View {
                 .frame(minWidth: 140, alignment: .leading)
             Spacer()
             Button(isRecording ? "按下快捷键" : "录制") {
-                isRecording.toggle()
+                prefs.recordingAction = isRecording ? nil : action
             }
             Button("恢复默认") {
-                prefs.update(action: action, setting: action.defaultSetting)
+                apply(action.defaultSetting)
             }
         }
         .background(
-            KeyCaptureViewRepresentable(isRecording: $isRecording) { keyCode, modifiers in
-                prefs.update(action: action, setting: HotKeySetting(keyCode: keyCode, modifiers: modifiers))
-                isRecording = false
+            KeyCaptureViewRepresentable(isRecording: isRecording) { keyCode, modifiers in
+                apply(HotKeySetting(keyCode: keyCode, modifiers: modifiers))
             }
         )
+        .alert("该快捷键已分配给另一个动作", isPresented: $showsConflict) {
+            Button("好", role: .cancel) {}
+        }
+        if prefs.unavailableActions.contains(action) {
+            Text("「\(action.title)」快捷键注册失败，请录制其他组合。")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+    }
+
+    /// 保存成功和冲突两种情况下都结束录制，让原有或新保存的全局按键重新生效。
+    private func apply(_ setting: HotKeySetting) {
+        let saved = prefs.update(action: action, setting: setting)
+        prefs.recordingAction = nil
+        showsConflict = !saved
     }
 }
 
 private struct KeyCaptureViewRepresentable: NSViewRepresentable {
-    @Binding var isRecording: Bool
+    let isRecording: Bool
     var onCapture: (UInt32, UInt32) -> Void
 
     func makeNSView(context: Context) -> KeyCaptureView {
@@ -365,8 +384,10 @@ private struct KeyCaptureViewRepresentable: NSViewRepresentable {
 
     func updateNSView(_ nsView: KeyCaptureView, context: Context) {
         nsView.isRecording = isRecording
+        nsView.onCapture = onCapture
         if isRecording {
             DispatchQueue.main.async {
+                guard nsView.isRecording, nsView.window?.isKeyWindow == true else { return }
                 nsView.window?.makeFirstResponder(nsView)
             }
         }
@@ -378,6 +399,15 @@ private final class KeyCaptureView: NSView {
     var isRecording = false
 
     override var acceptsFirstResponder: Bool { true }
+
+    /// 录制时优先接收带 Command 的菜单快捷键，避免它们执行菜单动作而绕过普通按键回调。
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard isRecording, window?.firstResponder === self, event.type == .keyDown else {
+            return super.performKeyEquivalent(with: event)
+        }
+        keyDown(with: event)
+        return true
+    }
 
     override func keyDown(with event: NSEvent) {
         guard isRecording else {

@@ -54,15 +54,7 @@ final class WindowEdgeController {
     /// - 其它显示器：铺满该屏可用区，避开菜单栏和未隐藏的 Dock。
     /// - 排除名单里的 App：不改变窗口大小，但仍会跟随鼠标移动到其所在的显示器。
     func applySmartLayout(designatedName: String, marginDirection: MarginDirection, marginPercent: Double) {
-        layoutGeneration &+= 1
-        cancelAutomaticWindowMaximization()
-        let trusted = AccessibilityPermission.requestIfNeeded(prompt: false)
-        if !trusted {
-            _ = AccessibilityPermission.requestIfNeeded(prompt: true)
-            return
-        }
-        guard let window = focusedWindowElement() else { return }
-        guard let screen = ScreenDetector.screenUnderMouse() else { return }
+        guard let (window, screen) = beginManualLayout() else { return }
 
         // 排除名单里的 App：保持窗口大小不变，只把它移到鼠标所在的显示器。
         let frontBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
@@ -79,6 +71,42 @@ final class WindowEdgeController {
             direction: marginDirection, percent: marginPercent
         )
         applyCocoaRect(targetCocoa, to: window, on: screen, within: layoutFrame)
+    }
+
+    /// 将焦点窗口铺满鼠标所在屏的可用高度，独立于应用名单和指定屏留白设置。
+    /// 同屏保留原有左右边界。跨屏保留原宽及相对可用区的左侧偏移，越界时仅平移，过宽时贴左。
+    func maximizeHeight() {
+        guard let (window, screen) = beginManualLayout(),
+              copyBoolAttribute(window, attribute: "AXFullScreen") != true,
+              isAttributeSettable(window, attribute: kAXPositionAttribute),
+              isAttributeSettable(window, attribute: kAXSizeAttribute),
+              let before = windowRect(window: window),
+              [before.origin.x, before.origin.y, before.width, before.height].allSatisfy(\.isFinite),
+              before.width > 0, before.height > 0 else { return }
+
+        let current = axToCocoa(before)
+        guard let source = ScreenDetector.screen(containing: current) else { return }
+        let layoutFrame = ScreenDetector.windowLayoutFrame(for: screen)
+        var x = current.minX
+        if source != screen {
+            let sourceFrame = ScreenDetector.windowLayoutFrame(for: source)
+            let preferredX = layoutFrame.minX + (current.minX - sourceFrame.minX)
+            x = max(layoutFrame.minX, min(preferredX, layoutFrame.maxX - current.width))
+        }
+        let target = CGRect(x: x, y: layoutFrame.minY, width: current.width, height: layoutFrame.height)
+        applyCocoaRect(target, to: window, on: screen, within: layoutFrame, preserveHorizontalFrame: true)
+    }
+
+    /// 在按键时取得前台焦点窗口和鼠标所在屏，并使上一次快捷键或当前自动批次的延迟校正失效。
+    private func beginManualLayout() -> (AXUIElement, NSScreen)? {
+        layoutGeneration &+= 1
+        cancelAutomaticWindowMaximization()
+        guard AccessibilityPermission.requestIfNeeded(prompt: false) else {
+            _ = AccessibilityPermission.requestIfNeeded(prompt: true)
+            return nil
+        }
+        guard let window = focusedWindowElement(), let screen = ScreenDetector.screenUnderMouse() else { return nil }
+        return (window, screen)
     }
 
     /// 取消尚未完成的自动批量铺满及其延迟验收；已完成的窗口调整不会被反向恢复。
@@ -379,16 +407,17 @@ final class WindowEdgeController {
     /// 跨屏时系统可能按旧屏约束尺寸，应用也可能稍后恢复最大化尺寸，因此在 120/350ms 按需校正、600ms 最终验收。
     /// 校正次数固定；新快捷键、焦点切换、目标屏断开或检测到鼠标拖动时取消，不进行常驻轮询。
     /// within 与初始目标共用同一布局区域快照，防止最终位置夹取又把窗口移回隐藏 Dock 的旧预留区域。
+    /// 最大化高度时沿用按键时确定的 X 和原始逻辑宽度，跳过横向像素取整和最终横向夹取。
     private func applyCocoaRect(_ cocoaRect: CGRect, to window: AXUIElement, on screen: NSScreen,
-                                within layoutFrame: CGRect) {
+                                within layoutFrame: CGRect, preserveHorizontalFrame: Bool = false) {
         let generation = layoutGeneration
         let scale = screen.backingScaleFactor
         let ax = cocoaToAX(cocoaRect)
         let visibleAX = cocoaToAX(layoutFrame)
         let target = CGRect(
-            x: snap(ax.minX, scale: scale, rule: .toNearestOrEven),
+            x: preserveHorizontalFrame ? ax.minX : snap(ax.minX, scale: scale, rule: .toNearestOrEven),
             y: snap(ax.minY, scale: scale, rule: .toNearestOrEven),
-            width: snap(ax.width, scale: scale, rule: .down),
+            width: preserveHorizontalFrame ? ax.width : snap(ax.width, scale: scale, rule: .down),
             height: snap(ax.height, scale: scale, rule: .down)
         )
         let before = windowRect(window: window)
@@ -422,7 +451,8 @@ final class WindowEdgeController {
                 // 若应用仍未接受目标尺寸，优先把实际窗口收回屏内；必要时减少留白。
                 // 若应用连屏幕大小都不接受，只能贴住可用区域左上角，并在日志中保留实际溢出尺寸。
                 if index == 2 {
-                    let origin = Self.containedOrigin(for: actual, preferredOrigin: target.origin, in: visibleAX)
+                    var origin = Self.containedOrigin(for: actual, preferredOrigin: target.origin, in: visibleAX)
+                    if preserveHorizontalFrame { origin.x = target.minX }
                     if abs(actual.minX - origin.x) > 0.5 || abs(actual.minY - origin.y) > 0.5 {
                         retryErrors = self.withResizeCompatibility(window: window) {
                             ["containPosition": self.setWindowPosition(window: window, origin: origin).rawValue]
@@ -658,7 +688,7 @@ final class WindowEdgeController {
         return AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)
     }
 
-    /// 仅移动窗口并返回 AX 状态；排除名单仍只调用此方法，不改变窗口尺寸。
+    /// 仅移动窗口并返回 AX 状态；智能布局对排除名单应用只移动位置。
     @discardableResult
     private func setWindowPosition(window: AXUIElement, origin: CGPoint) -> AXError {
         var point = origin

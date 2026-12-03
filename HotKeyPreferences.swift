@@ -1,7 +1,7 @@
 import Foundation
 import Carbon
 
-struct HotKeySetting: Equatable {
+struct HotKeySetting: Hashable {
     var keyCode: UInt32
     var modifiers: UInt32
 }
@@ -46,14 +46,12 @@ enum MarginDirection: String, CaseIterable {
 }
 
 extension HotKeyAction {
-    static var allCases: [HotKeyAction] {
-        [.smartLayout]
-    }
-
     var title: String {
         switch self {
         case .smartLayout:
             return "智能布局（按鼠标所在屏）"
+        case .maximizeHeight:
+            return "最大化高度"
         }
     }
 
@@ -61,6 +59,8 @@ extension HotKeyAction {
         switch self {
         case .smartLayout:
             return HotKeySetting(keyCode: UInt32(kVK_Return), modifiers: UInt32(cmdKey | optionKey | controlKey))
+        case .maximizeHeight:
+            return HotKeySetting(keyCode: UInt32(kVK_UpArrow), modifiers: UInt32(cmdKey | optionKey | controlKey))
         }
     }
 
@@ -76,6 +76,8 @@ extension HotKeyAction {
         switch self {
         case .smartLayout:
             return "smartLayout"
+        case .maximizeHeight:
+            return "maximizeHeight"
         }
     }
 }
@@ -95,13 +97,23 @@ final class HotKeyPreferences: ObservableObject {
     static let defaultMarginPercent: Double = 10
 
     @Published private(set) var settings: [HotKeyAction: HotKeySetting] = [:]
+    /// 两个录制控件共用的活动动作。开始时暂停全局快捷键，保存、取消或窗口失焦后恢复。
+    @Published var recordingAction: HotKeyAction? {
+        didSet {
+            if oldValue != recordingAction {
+                NotificationCenter.default.post(name: .hotKeyPreferencesDidChange, object: nil)
+            }
+        }
+    }
+    /// 本次全局注册未成功的动作，仅用于设置页提示，保留用户原有的按键配置。
+    @Published var unavailableActions: Set<HotKeyAction> = []
     /// 留白方向；旧版没有此配置时默认为左侧，以保持升级前的布局。
     @Published private(set) var marginDirection: MarginDirection = .left
     /// 沿所选方向留出的百分比；左右以可用宽度为基准，上下以可用高度为基准。
     @Published private(set) var marginPercent: Double = HotKeyPreferences.defaultMarginPercent
     /// 「指定显示器」的名称（NSScreen.localizedName）。在它上面按配置留白，其它屏铺满可用区域。
     @Published private(set) var designatedDisplayName: String = ""
-    /// 被排除的 App 列表；命中的前台 App 按快捷键时不生效。
+    /// 智能布局对这些应用只做跨屏移动，自动布局跳过它们；最大化高度独立执行。
     @Published private(set) var excludedApps: [ExcludedApp] = []
     /// 始终全屏的 App 列表；命中时无视所在显示器，一律铺满全屏（不留白）。
     @Published private(set) var alwaysFullscreenApps: [ExcludedApp] = []
@@ -118,10 +130,17 @@ final class HotKeyPreferences: ObservableObject {
         settings[action] ?? action.defaultSetting
     }
 
-    func update(action: HotKeyAction, setting: HotKeySetting) {
+    /// 录制与恢复默认共用冲突检查。组合已分配给其他动作时保留原设置，并向调用方返回失败。
+    func update(action: HotKeyAction, setting: HotKeySetting) -> Bool {
+        guard !HotKeyAction.allCases.contains(where: { $0 != action && self.setting(for: $0) == setting }) else {
+            return false
+        }
         settings[action] = setting
         save(action: action, setting: setting)
-        NotificationCenter.default.post(name: .hotKeyPreferencesDidChange, object: nil)
+        if recordingAction == nil {
+            NotificationCenter.default.post(name: .hotKeyPreferencesDidChange, object: nil)
+        }
+        return true
     }
 
     private func loadAll() {
