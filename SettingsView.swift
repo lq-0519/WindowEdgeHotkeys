@@ -161,7 +161,7 @@ private struct ExcludedAppsSetting: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(prefs.excludedApps) { app in
-                            ExcludedAppRow(app: app) {
+                            SelectedAppRow(app: app) { // 用共用的应用行编辑排除名单。
                                 prefs.removeExcludedApp(bundleID: app.bundleID)
                             }
                         }
@@ -203,7 +203,7 @@ private struct AlwaysFullscreenAppsSetting: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(prefs.alwaysFullscreenApps) { app in
-                            ExcludedAppRow(app: app) {
+                            SelectedAppRow(app: app) { // 用共用的应用行编辑始终全屏名单。
                                 prefs.removeAlwaysFullscreenApp(bundleID: app.bundleID)
                             }
                         }
@@ -221,7 +221,8 @@ private struct AlwaysFullscreenAppsSetting: View {
     }
 }
 
-private struct ExcludedAppRow: View {
+/// 名单和共享布局编辑器共用的成员行，展示应用图标、名称及逐项移除操作。
+struct SelectedAppRow: View { // 移除行为由所属名单或编辑草稿提供。
     let app: ExcludedApp
     let onRemove: () -> Void
 
@@ -238,6 +239,8 @@ private struct ExcludedAppRow: View {
                 Image(systemName: "minus.circle")
             }
             .buttonStyle(.borderless)
+            .accessibilityLabel("移除\(app.name)") // 辅助功能明确读出将移除的成员。
+            .help("移除\(app.name)") // 指针停留时提示减号作用于哪个应用。
         }
         .padding(.vertical, 2)
     }
@@ -250,12 +253,12 @@ private struct ExcludedAppRow: View {
 
 /// 从「应用程序」文件夹用系统文件框选取一个或多个 .app，读出 bundleID 和显示名。
 enum AppPicker { // 名单和应用布局编辑器共用系统应用选择框。
-    /// 默认支持批量添加到名单，编辑单条布局规则时限制为选择一个应用。
-    static func pickApplications(allowsMultipleSelection: Bool = true) -> [ExcludedApp] { // 返回应用标识和名称。
+    /// 在系统面板选择一个或多个应用，返回各项的标识和展示名称，取消时返回空列表。
+    static func pickApplications() -> [ExcludedApp] { // 名单和布局规则都支持一次选择多个应用。
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = allowsMultipleSelection // 根据调用入口控制可选数量。
+        panel.allowsMultipleSelection = true // 支持用 Command 逐项多选或用 Shift 连选。
         panel.allowedContentTypes = [.application]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.prompt = "添加"

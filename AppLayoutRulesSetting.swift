@@ -13,10 +13,10 @@ struct AppLayoutRulesSetting: View { // 承载规则的添加、修改及删除�
             HStack { // 标题和添加操作同排显示。
                 Text("应用布局规则").font(.headline) // 标记此处配置应用专属留白。
                 Spacer() // 将添加入口推到设置行右侧。
-                Button("添加规则…") { // 先选择应用，再打开它的分屏设置。
-                    guard let app = AppPicker.pickApplications(allowsMultipleSelection: false).first, // 新规则对应一个应用。
-                          let display = connected.first(where: { prefs.appLayoutRule(for: app.bundleID, on: $0) == nil }) ?? connected.first else { return } // 优先选中尚未配置的屏幕。
-                    editing = AppLayoutRule(app: app, display: display) // 新草稿从四边零留白开始。
+                Button("添加规则…") { // 先选择一个或多个应用，再配置共享布局。
+                    let apps = AppPicker.pickApplications() // 系统面板支持按住 Command 跨项多选。
+                    guard !apps.isEmpty, let display = connected.first(where: { prefs.firstConflictingApp(in: apps, on: $0) == nil }) ?? connected.first else { return } // 优先选择全组均可用的屏幕，取消时不打开编辑器。
+                    editing = AppLayoutRule(apps: apps, display: display) // 为所选应用建立同一条草稿。
                 }.disabled(connected.isEmpty) // 仅在有可用屏幕时新建规则。
             } // 结束列表标题行。
             Text("智能布局按鼠标所在屏匹配规则。排除的应用优先，其余应用先用专属规则，再用始终全屏或通用留白。") // 说明选择目标屏和匹配规则的顺序。
@@ -24,13 +24,14 @@ struct AppLayoutRulesSetting: View { // 承载规则的添加、修改及删除�
             ForEach(prefs.appLayoutRules) { rule in // 一个应用在不同显示器上可以各有一行。
                 HStack(spacing: 8) { // 摘要、编辑和删除对应同一条记录。
                     VStack(alignment: .leading, spacing: 2) { // 第一行显示匹配条件，第二行显示边距。
-                        Text("\(rule.app.name) · \(rule.display.label(in: connected))") // 屏幕断开后保留名称并标记未连接。
-                        Text("上 \(WindowMargins.text(rule.margins.top))%　下 \(WindowMargins.text(rule.margins.bottom))%　左 \(WindowMargins.text(rule.margins.left))%　右 \(WindowMargins.text(rule.margins.right))%") // 直接展示四边已保存的百分数。
+                        let names = rule.apps.map(\.name).joined(separator: "、") // 按加入顺序列出共享设置的成员。
+                        Text(names).lineLimit(2).help(names) // 长名单最多占两行，悬停可查看完整名单。
+                        Text("\(rule.display.label(in: connected)) · 上 \(WindowMargins.text(rule.margins.top))%　下 \(WindowMargins.text(rule.margins.bottom))%　左 \(WindowMargins.text(rule.margins.left))%　右 \(WindowMargins.text(rule.margins.right))%") // 将目标屏和共享边距都展示在名单下方。
                             .font(.caption).foregroundColor(.secondary) // 将数值摘要与应用名称分层。
                     } // 结束规则摘要。
                     Spacer() // 让操作按钮右对齐。
                     Button("编辑…") { editing = rule } // 建立现有规则的编辑草稿。
-                    Button("删除") { prefs.removeAppLayoutRule(rule) } // 只移除该应用在这一块屏上的规则。
+                    Button("删除") { prefs.removeAppLayoutRule(rule) } // 删除这一组的共享规则，单个成员可在编辑面板中移除。
                 } // 结束一条规则。
             } // 结束规则列表。
         } // 结束应用规则设置区。
@@ -43,7 +44,7 @@ struct AppLayoutRulesSetting: View { // 承载规则的添加、修改及删除�
     } // 结束规则列表视图。
 } // 结束应用规则设置区定义。
 
-/// 编辑一个应用与一块屏的边距；保留正在输入的小数字符串，所有字段有效后才允许保存。
+/// 编辑一组应用在同一块屏上的边距；成员和数值在单独草稿中修改，保存后对整组生效。
 private struct AppLayoutRuleEditor: View { // 草稿不直接写偏好或移动真实窗口。
     @Environment(\.dismiss) private var dismiss // 保存成功或取消时关闭当前编辑面板。
     @ObservedObject var prefs: HotKeyPreferences // 用于检查重复组合和保存最终规则。
@@ -89,10 +90,11 @@ private struct AppLayoutRuleEditor: View { // 草稿不直接写偏好或移动�
 
     /// 返回阻止保存的原因，重复检查排除当前草稿自身，可以覆盖同一记录的旧值。
     private var validationMessage: String? { // 只显示当前最先需要处理的问题。
+        guard !draft.apps.isEmpty else { return "请至少添加一个应用。" } // 允许暂时清空草稿以更换成员，保存前至少保留一个。
         guard let margins else { return "请输入非负百分数，最多保留两位小数。" } // 标明每个输入框的精度要求。
         guard margins.isValid else { return "左右边距之和、上下边距之和都须小于 100%。" } // 保证同轴上仍有窗口可用空间。
-        if let other = prefs.appLayoutRule(for: draft.app.bundleID, on: draft.display), other.id != draft.id { // 防止覆盖其他记录。
-            return "这个应用在此显示器已有规则，请在列表中编辑原规则。" // 给出修正重复组合的入口。
+        if let app = prefs.firstConflictingApp(in: draft.apps, on: draft.display, excluding: draft.id) { // 指出组内已归属同屏其他规则的应用。
+            return "「\(app.name)」在此显示器已有其他规则，请从其中一条规则移除该应用。" // 让用户明确哪个成员导致冲突。
         } // 完成冲突检查。
         return nil // 允许提交当前草稿。
     } // 结束输入校验。
@@ -101,14 +103,7 @@ private struct AppLayoutRuleEditor: View { // 草稿不直接写偏好或移动�
     var body: some View { // 编辑器在独立面板内展示。
         VStack(alignment: .leading, spacing: 14) { // 为匹配条件、边距和操作保留间距。
             Text("应用布局规则").font(.headline) // 标明当前正在编辑的设置。
-            HStack { // 展示并支持重新选择规则的应用。
-                Text("应用") // 标明当前匹配的应用。
-                Text(draft.app.name) // 使用应用选择器读取的可见名称。
-                Spacer() // 将应用选择入口放到右侧。
-                Button("选择应用…") { // 允许修改已建立规则的匹配对象。
-                    if let app = AppPicker.pickApplications(allowsMultipleSelection: false).first { draft.app = app } // 取消选择时保留原应用。
-                } // 结束应用选择按钮。
-            } // 结束应用行。
+            applicationSelection // 在当前规则内批量添加或逐个移除成员。
             Picker("显示器", selection: Binding(get: { draft.display.id }, set: { id in // 只在用户切换选项时替换屏幕标识。
                 if let display = displays.first(where: { $0.id == id }) { draft.display = display } // 保存显示名称供拔线后使用。
             })) { // 每个选项使用可持久化的屏幕标识。
@@ -149,4 +144,25 @@ private struct AppLayoutRuleEditor: View { // 草稿不直接写偏好或移动�
         }.padding(20).frame(width: 470) // 编辑面板适配现有设置窗口的最小宽度。
         .alert("未能保存布局规则", isPresented: $saveFailed) { Button("好") {} } // 写入失败时继续保留可修改草稿。
     } // 结束布局编辑器视图。
+
+    /// 允许在现有成员之后继续多选追加，也可逐项移除；列表限高滚动给边距和保存操作留出空间。
+    private var applicationSelection: some View { // 草稿名单仅在用户保存规则后生效。
+        VStack(alignment: .leading, spacing: 4) { // 将当前应用数量、添加入口及成员列表放在一起。
+            HStack { // 一行展示成员总数及批量添加操作。
+                Text("应用（\(draft.apps.count)）") // 显示该布局适用的应用数。
+                Spacer() // 将添加入口放到右侧。
+                Button("添加应用…") { draft.addApplications(AppPicker.pickApplications()) } // 按住 Command 可一次添加多个，已有成员自动去重。
+            } // 结束应用选择标题。
+            if !draft.apps.isEmpty { // 移除全部成员后由保存校验提示补充。
+                ScrollView { // 成员很多时仅滚动应用列表。
+                    VStack(spacing: 0) { // 各应用使用一致的行高。
+                        ForEach(draft.apps) { app in // 按添加顺序展示名称、图标及移除按钮。
+                            SelectedAppRow(app: app) { draft.apps.removeAll { $0.bundleID == app.bundleID } } // 仅从本条草稿移除选中成员。
+                                .frame(minHeight: 26) // 为减号按钮提供稳定操作区域。
+                        } // 结束成员行遍历。
+                    } // 结束成员列表内容。
+                }.frame(height: min(CGFloat(draft.apps.count), 4) * 26) // 少量应用按实际行数收起，超过四行后滚动。
+            } // 结束非空成员列表。
+        } // 结束应用选择区。
+    } // 结束成员编辑视图。
 } // 结束应用布局规则编辑面板。

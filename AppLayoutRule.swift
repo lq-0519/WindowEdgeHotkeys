@@ -44,10 +44,44 @@ struct WindowMargins: Codable, Equatable { // 将四边作为整体校验和保�
     } // 结束百分数格式化。
 } // 结束四边边距定义。
 
-/// 一条应用在一块目标显示器上的智能布局规则，编辑应用或屏幕时保留规则自身的标识。
-struct AppLayoutRule: Codable, Identifiable { // 列表按记录标识编辑，运行时按应用标识与屏幕标识匹配。
-    var id = UUID() // 新增时生成一次，后续随偏好序列化。
-    var app: ExcludedApp // 复用应用选择器返回的应用标识和展示名。
+/// 多个应用在一块目标显示器上共享一套边距，修改成员或布局时保留规则自身的标识。
+struct AppLayoutRule: Codable, Identifiable { // 一组应用只保存一条布局记录。
+    let id: UUID // 新增时生成一次，读取旧规则时沿用原标识。
+    var apps: [ExcludedApp] = [] // 按添加顺序保存成员，使用应用标识去重和匹配。
     var display: AppLayoutDisplay // 只有目标屏幕匹配该标识时才使用此规则。
-    var margins = WindowMargins() // 新规则从四边贴齐开始，由用户填写需要的留白。
+    var margins: WindowMargins // 所有成员引用这组边距，编辑后一起生效。
+
+    /// 新建与恢复偏好都经过同一入口，保留显示器、边距及每个应用第一次出现的顺序。
+    init(id: UUID = UUID(), apps: [ExcludedApp], display: AppLayoutDisplay, margins: WindowMargins = WindowMargins()) { // 新规则默认四边贴齐。
+        self.id = id // 恢复偏好时沿用已有规则标识。
+        self.display = display // 保留整组应用共同使用的目标屏。
+        self.margins = margins // 设置该组唯一的一份边距。
+        addApplications(apps) // 统一去除重复选择的应用。
+    } // 完成规则初始化。
+
+    /// 将新选择的应用追加到现有成员之后，重复选择同一个应用或它的副本都只保留一次。
+    mutating func addApplications(_ selected: [ExcludedApp]) { // 新建、编辑和解码共用同一种去重方式。
+        var knownIDs = Set(apps.map(\.bundleID)) // 应用名称可能变化，按系统标识判重。
+        apps.append(contentsOf: selected.filter { knownIDs.insert($0.bundleID).inserted }) // 保持选择顺序并跳过已有标识。
+    } // 完成成员追加。
+
+    /// 旧版只保存单个应用字段，新版编码由 Codable 合成，仅写入当前模型的应用数组。
+    private enum LegacyKeys: String, CodingKey { // 仅用于读取 0.1.4 保存的规则。
+        case app // 对应旧记录的单个应用对象。
+    } // 结束旧版字段定义。
+
+    /// 优先读取成员数组，旧记录按单成员规则打开，保留原标识、屏幕和全部边距。
+    init(from decoder: Decoder) throws { // 允许新旧两种记录共存于同一份偏好数组。
+        let values = try decoder.container(keyedBy: CodingKeys.self) // 使用当前字段读取共享布局。
+        let apps: [ExcludedApp] // 两种存储结构最终统一为有序成员列表。
+        if values.contains(.apps) { // 新版规则直接读取成员数组。
+            apps = try values.decode([ExcludedApp].self, forKey: .apps) // 保留全部共享该规则的应用。
+        } else { // 旧版只有一个应用对象。
+            let legacy = try decoder.container(keyedBy: LegacyKeys.self) // 单独读取旧字段，避免保存时重复写入。
+            apps = [try legacy.decode(ExcludedApp.self, forKey: .app)] // 原应用成为这条规则的首位成员。
+        } // 完成应用成员格式转换。
+        try self.init(id: values.decode(UUID.self, forKey: .id), apps: apps, // 允许直接编辑升级前已有的规则。
+                      display: values.decode(AppLayoutDisplay.self, forKey: .display), // 保留原目标显示器。
+                      margins: values.decode(WindowMargins.self, forKey: .margins)) // 保留所有已保存的百分比。
+    } // 完成兼容解码。
 } // 结束应用布局规则定义。
