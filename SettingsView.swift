@@ -48,11 +48,11 @@ private struct DockAutomationSetting: View {
     /// 开关即时生效；失败时才显示重试和相应的系统权限入口。
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Toggle("根据笔记本开合盖自动调整程序坞", isOn: Binding(
+            Toggle("根据开合盖和屏幕镜像自动调整程序坞位置", isOn: Binding( // 沿用原有位置开关和已保存的选择。
                 get: { prefs.automaticallyPositionsDock },
                 set: { prefs.updateAutomaticallyPositionsDock($0) }
             ))
-            Text("开盖时始终放底部；合盖并连接外接显示器时放左侧")
+            Text("合盖连接外接屏，或内建屏与外接屏镜像时，程序坞放左侧。其他情况放底部。") // 标明触发靠左的两种场景。
                 .font(.caption)
                 .foregroundColor(.secondary)
             Toggle("根据外接显示器自动隐藏程序坞", isOn: Binding(

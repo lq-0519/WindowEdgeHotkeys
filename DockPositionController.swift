@@ -278,7 +278,7 @@ final class DockPositionController: NSObject, ObservableObject {
     }
 
     /// 分别计算位置和自动隐藏目标；一项检测失败时仍执行另一项可可靠确定的策略。
-    /// 位置策略开盖时无需查询显示器，自动隐藏策略则始终按在线非内建显示器判断。
+    /// 两项策略共用在线显示器列表，位置策略还要区分内建屏镜像和扩展桌面。
     private func refresh(reason: String, attempt: Int, requestedGeneration: UInt64) {
         guard scriptProcess == nil else { return }
         let prefs = HotKeyPreferences.shared
@@ -294,7 +294,7 @@ final class DockPositionController: NSObject, ObservableObject {
             }
         }
 
-        let displayQueryRequired = autohideEnabled || lidClosed == true
+        let displayQueryRequired = autohideEnabled || lidClosed != nil // 开盖也要读取在线屏幕，才能判断内建屏是否参与镜像。
         var displays: [CGDirectDisplayID]?
         if displayQueryRequired {
             displays = ScreenDetector.onlineDisplayIDs()
@@ -305,13 +305,13 @@ final class DockPositionController: NSObject, ObservableObject {
 
         let externalDisplays = displays?.filter { CGDisplayIsBuiltin($0) == 0 }
         var positionTarget: String?
-        if positionEnabled, let lidClosed {
-            if !lidClosed {
-                positionTarget = "bottom"
-            } else if let externalDisplays {
-                positionTarget = externalDisplays.isEmpty ? "bottom" : "left"
-            }
-        }
+        if let lidClosed, let displays, let externalDisplays { // 盖子状态和显示器列表都已读到时才决定位置，否则交给已有重试逻辑。
+            let builtInIsMirrored = displays.contains { displayID in // 从在线列表查找内建屏，镜像的主屏和副屏都包含在内。
+                CGDisplayIsBuiltin(displayID) != 0 && CGDisplayIsInMirrorSet(displayID) != 0 // 只认内建屏参与的镜像，避免两台外接屏互相镜像时误触发。
+            } // 列表中没有参与镜像的内建屏时，继续按开合盖状态判断。
+            let useLeftEdge = !externalDisplays.isEmpty && (lidClosed || builtInIsMirrored) // 连接外接屏时，合盖或内建屏参与镜像都使用左侧。
+            positionTarget = useLeftEdge ? "left" : "bottom" // 退出镜像回到扩展桌面或拔掉外接屏后恢复底部。
+        } // 无法确定位置时保留系统当前值，自动隐藏仍独立计算。
         let autohideTarget = autohideEnabled ? externalDisplays.map(\.isEmpty) : nil
         let target = DockTargetState(
             position: positionTarget,
