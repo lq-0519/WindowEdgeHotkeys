@@ -19,6 +19,8 @@ struct SettingsView: View {
                 DesignatedDisplaySetting(prefs: prefs)
                 MarginSetting(prefs: prefs)
                 Divider()
+                AppLayoutRulesSetting(prefs: prefs) // 在通用显示器设置下管理每个应用在各屏幕上的四边留白。
+                Divider() // 分开窗口布局和程序坞策略。
                 DockAutomationSetting(prefs: prefs)
                 Divider()
                 ExcludedAppsSetting(prefs: prefs)
@@ -60,7 +62,7 @@ private struct DockAutomationSetting: View {
                 set: { prefs.updateAutomaticallyControlsDockAutohide($0) }
             ))
             .padding(.top, 4)
-            Text("未连接外接显示器时自动隐藏并铺满当前 Space 的可见窗口；连接外接显示器时始终显示，并按智能布局避让程序坞。排除名单应用完整跳过")
+            Text("断开外接屏时自动隐藏程序坞，连接时始终显示。重排当前 Space 的窗口时按所在屏匹配应用布局规则，跳过排除名单。") // 提示自动布局保留屏幕归属及应用专属边距。
                 .font(.caption)
                 .foregroundColor(.secondary)
             Text(controller.statusText)
@@ -109,7 +111,7 @@ private struct DesignatedDisplaySetting: View {
                     screenNames = ScreenDetector.connectedScreenNames()
                 }
             }
-            Text("智能布局在此显示器上按配置留白，在其它显示器上铺满可用区域")
+            Text("未指定应用专属布局时，普通窗口在此屏按下方比例留白，在其他屏铺满可用区域。") // 说明通用留白的生效条件。
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .padding(.leading, 172)
@@ -188,7 +190,7 @@ private struct AlwaysFullscreenAppsSetting: View {
                 Spacer()
                 Button("添加应用…") { addApp() }
             }
-            Text("智能布局会将这些应用铺满显示器可用区域。最大化高度仍保留窗口宽度。")
+            Text("没有匹配的应用布局规则时，这些应用铺满显示器可用区域。最大化高度仍保留窗口宽度。") // 标明专属规则的优先级。
                 .font(.caption)
                 .foregroundColor(.secondary)
 
@@ -247,12 +249,13 @@ private struct ExcludedAppRow: View {
 }
 
 /// 从「应用程序」文件夹用系统文件框选取一个或多个 .app，读出 bundleID 和显示名。
-private enum AppPicker {
-    static func pickApplications() -> [ExcludedApp] {
+enum AppPicker { // 名单和应用布局编辑器共用系统应用选择框。
+    /// 默认支持批量添加到名单，编辑单条布局规则时限制为选择一个应用。
+    static func pickApplications(allowsMultipleSelection: Bool = true) -> [ExcludedApp] { // 返回应用标识和名称。
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = true
+        panel.allowsMultipleSelection = allowsMultipleSelection // 根据调用入口控制可选数量。
         panel.allowedContentTypes = [.application]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.prompt = "添加"

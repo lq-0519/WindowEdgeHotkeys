@@ -50,26 +50,23 @@ final class WindowEdgeController {
     private init() {}
 
     /// 智能布局：识别鼠标当前所在的显示器。
-    /// - 指定显示器：在 `marginDirection` 一侧留出 `marginPercent`% 的可用宽度或高度。
-    /// - 其它显示器：铺满该屏可用区，避开菜单栏和未隐藏的 Dock。
+    /// - 未被排除的窗口，先匹配应用在鼠标所在屏的规则，再使用始终全屏和指定屏单侧留白。
     /// - 排除名单里的 App：不改变窗口大小，但仍会跟随鼠标移动到其所在的显示器。
-    func applySmartLayout(designatedName: String, marginDirection: MarginDirection, marginPercent: Double) {
+    func applySmartLayout() { // 快捷键和菜单共用当前生效的应用与屏幕偏好。
         guard let (window, screen) = beginManualLayout() else { return }
 
         // 排除名单里的 App：保持窗口大小不变，只把它移到鼠标所在的显示器。
-        let frontBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        var ownerPID: pid_t = 0 // 按已取得的焦点窗口查询所属应用，避免前台切换时匹配到另一应用。
+        guard AXUIElementGetPid(window, &ownerPID) == .success else { return } // 身份不可读时跳过失效的窗口。
+        let frontBundleID = NSRunningApplication(processIdentifier: ownerPID)?.bundleIdentifier // 与设置中的应用标识匹配。
         if HotKeyPreferences.shared.isExcluded(bundleID: frontBundleID) {
             moveExcludedWindow(window, toMouseScreen: screen)
             return
         }
 
         let layoutFrame = ScreenDetector.windowLayoutFrame(for: screen)
-        let targetCocoa = Self.smartLayoutCocoaRect(
-            in: layoutFrame,
-            isDesignated: !designatedName.isEmpty && screen.localizedName == designatedName,
-            alwaysFullscreen: HotKeyPreferences.shared.isAlwaysFullscreen(bundleID: frontBundleID),
-            direction: marginDirection, percent: marginPercent
-        )
+        let targetCocoa = smartLayoutCocoaRect(in: layoutFrame, display: ScreenDetector.ruleDisplay(for: screen), // 使用鼠标所在屏的可用区域和身份。
+                                              bundleID: frontBundleID) // 只计算当前焦点窗口的目标。
         applyCocoaRect(targetCocoa, to: window, on: screen, within: layoutFrame)
     }
 
@@ -118,7 +115,7 @@ final class WindowEdgeController {
     }
 
     /// 只重排当前 Space 中原本位于受影响屏幕的可见标准窗口，整组跳过排除应用，保留窗口屏幕归属。
-    /// Dock 显示时复用快捷键的留白及始终全屏规则；隐藏时沿用无外接屏铺满行为。
+    /// 自动布局优先采用窗口所属屏的应用规则；未命中时，Dock 显示沿用通用布局，隐藏沿用铺满行为。
     /// 稳定快照覆盖全部屏幕以正确判断归属；每个窗口独立计算目标，初次写入后最多重试一次并回读验收。
     func applySmartLayoutToVisibleWindowsOnCurrentSpace(
         screenLayouts: [ScreenLayoutSnapshot],
@@ -217,13 +214,8 @@ final class WindowEdgeController {
                 guard let displayID = ScreenDetector.displayID(containing: axToCocoa(before), in: screenLayouts),
                       affectedDisplayIDs.contains(displayID),
                       let screen = screenLayouts.first(where: { $0.displayID == displayID }) else { continue }
-                let targetCocoa = Self.smartLayoutCocoaRect(
-                    in: screen.layoutFrame,
-                    isDesignated: !dockAutohide && !prefs.designatedDisplayName.isEmpty
-                        && screen.name == prefs.designatedDisplayName,
-                    alwaysFullscreen: prefs.isAlwaysFullscreen(bundleID: app.bundleIdentifier),
-                    direction: prefs.marginDirection, percent: prefs.marginPercent
-                )
+                let targetCocoa = smartLayoutCocoaRect(in: screen.layoutFrame, display: screen.ruleDisplay, // 自动重排基于窗口原本所在屏。
+                                                      bundleID: app.bundleIdentifier, useDisplayDefault: !dockAutohide) // 隐藏后只给命中专属规则的窗口留白。
                 let targetAX = cocoaToAX(targetCocoa)
                 let target = CGRect(
                     x: snap(targetAX.minX, scale: screen.scale, rule: .toNearestOrEven),
@@ -328,13 +320,17 @@ final class WindowEdgeController {
 
     // MARK: - Layout math (Cocoa coordinates, bottom-left origin)
 
-    /// 快捷键与自动布局共享的目标计算；始终全屏名单优先于指定屏留白，排除名单由调用方提前跳过。
-    static func smartLayoutCocoaRect(in layoutFrame: CGRect, isDesignated: Bool, alwaysFullscreen: Bool,
-                                    direction: MarginDirection, percent: Double) -> CGRect {
-        isDesignated && !alwaysFullscreen
-            ? marginCocoaRect(in: layoutFrame, direction: direction, percent: percent)
-            : layoutFrame
-    }
+    /// 排除应用由调用方先处理，剩余窗口依次使用应用与屏幕的专属规则、始终全屏和通用布局。
+    private func smartLayoutCocoaRect(in layoutFrame: CGRect, display: AppLayoutDisplay, // 在调用方已经确定的目标屏内计算。
+                                      bundleID: String?, useDisplayDefault: Bool = true) -> CGRect { // Dock 隐藏时关闭旧版指定屏单边留白。
+        let prefs = HotKeyPreferences.shared // 手动与自动布局读取同一个偏好源。
+        if let rule = prefs.appLayoutRule(for: bundleID, on: display) { // 允许同一个应用按屏幕分别配置。
+            return rule.margins.windowFrame(in: layoutFrame) // 命中后只采用这条规则的四边百分比。
+        } // 未命中时继续使用已有的布局顺序。
+        guard useDisplayDefault, !prefs.isAlwaysFullscreen(bundleID: bundleID), // 始终全屏或无外接屏自动铺满。
+              !prefs.designatedDisplayName.isEmpty, display.name == prefs.designatedDisplayName else { return layoutFrame } // 通用单边设置只作用于指定屏。
+        return Self.marginCocoaRect(in: layoutFrame, direction: prefs.marginDirection, percent: prefs.marginPercent) // 保留旧版单边取整和最小尺寸处理。
+    } // 结束智能布局目标计算。
 
     /// 在屏幕可用区域内计算单侧留白，使用 Cocoa 左下角原点坐标，最后统一转换为 AX 坐标。
     /// 左右按宽度、上下按高度计算；沿调整方向尽量保留至少 80 点，并以相对边锚定避免越界。

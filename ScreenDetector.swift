@@ -6,8 +6,8 @@ import ApplicationServices
 struct ScreenLayoutSnapshot: Equatable {
     /// Core Graphics 显示器 ID，用于窗口归属、热插拔校验和受影响屏幕筛选。
     let displayID: CGDirectDisplayID
-    /// 设置中用于匹配指定显示器的本地化名称。
-    let name: String
+    /// 快照时的稳定屏幕标识和名称，分别匹配应用规则和旧版指定屏设置。
+    let ruleDisplay: AppLayoutDisplay // 自动重排使用窗口所属屏的身份查询规则。
     /// Cocoa 全局坐标中的完整屏幕区域，包含菜单栏和程序坞预留。
     let frame: CGRect
     /// 已根据程序坞隐藏实值计算的布局区域，整批窗口共用该快照。
@@ -66,6 +66,16 @@ enum ScreenDetector {
     static func connectedScreenNames() -> [String] {
         NSScreen.screens.map { $0.localizedName }
     }
+
+    /// 将当前屏幕转换为可存储的规则标识；优先采用显示器 UUID，适配拔插后的临时编号变化。
+    static func ruleDisplay(for screen: NSScreen) -> AppLayoutDisplay { // 设置、手动布局和自动快照都从这里取得身份。
+        let name = screen.localizedName // 名称用于展示，也兼容系统无法提供 UUID 的显示器。
+        if let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber, // 获取本次连接的系统编号。
+           let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() { // 用编号换取可跨连接保存的标识。
+            return AppLayoutDisplay(id: CFUUIDCreateString(nil, uuid) as String, name: name) // 使用系统 UUID 匹配独立规则。
+        } // 完成有稳定标识的屏幕转换。
+        return AppLayoutDisplay(id: "name:" + name, name: name) // 无 UUID 时仍可为具名显示器设置规则。
+    } // 结束屏幕身份读取。
 
     /// 同步并读取系统程序坞的自动隐藏实值；缺失或读取失败时返回 nil，布局应保留系统可用区域。
     /// 只在布局或有界状态确认时调用，不建立轮询，也不修改任何程序坞偏好。
@@ -208,7 +218,7 @@ enum ScreenDetector {
                    screen.backingScaleFactor].allSatisfy(\.isFinite),
                   frame.width > 0, frame.height > 0, layoutFrame.width > 0, layoutFrame.height > 0,
                   screen.backingScaleFactor > 0, frame.contains(layoutFrame) else { return nil }
-            snapshots.append(ScreenLayoutSnapshot(displayID: number.uint32Value, name: screen.localizedName,
+            snapshots.append(ScreenLayoutSnapshot(displayID: number.uint32Value, ruleDisplay: ruleDisplay(for: screen), // 将规则身份固定在本次快照内。
                                                    frame: frame, layoutFrame: layoutFrame,
                                                    scale: screen.backingScaleFactor))
         }

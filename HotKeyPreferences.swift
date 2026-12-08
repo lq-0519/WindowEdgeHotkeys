@@ -6,7 +6,7 @@ struct HotKeySetting: Hashable {
     var modifiers: UInt32
 }
 
-/// 一个 App 的引用（用于「排除」和「始终全屏」两类名单）。
+/// 应用选择器、应用名单及布局规则共用的应用引用。
 /// 用 bundleID 作唯一键（稳定、不受语言/改名影响），name 仅用于展示。
 struct ExcludedApp: Codable, Identifiable, Equatable {
     var bundleID: String
@@ -115,8 +115,10 @@ final class HotKeyPreferences: ObservableObject {
     @Published private(set) var designatedDisplayName: String = ""
     /// 智能布局对这些应用只做跨屏移动，自动布局跳过它们；最大化高度独立执行。
     @Published private(set) var excludedApps: [ExcludedApp] = []
-    /// 始终全屏的 App 列表；命中时无视所在显示器，一律铺满全屏（不留白）。
+    /// 未命中应用布局规则时，这些应用会铺满目标屏幕的可用区域。
     @Published private(set) var alwaysFullscreenApps: [ExcludedApp] = []
+    /// 各应用在各目标屏的独立规则；旧版没有这个键时从空列表开始。
+    @Published private(set) var appLayoutRules: [AppLayoutRule] = [] // 变更后设置页即时刷新，下次布局读取最新结果。
     /// 是否根据笔记本开合盖和外接屏幕自动调整程序坞；沿用原配置键，保留已有开关选择。
     @Published private(set) var automaticallyPositionsDock: Bool = true
     /// 是否根据在线外接显示器自动控制程序坞隐藏；新功能默认关闭，避免升级后改变用户原有设置。
@@ -154,6 +156,10 @@ final class HotKeyPreferences: ObservableObject {
         designatedDisplayName = UserDefaults.standard.string(forKey: "designatedDisplayName") ?? ""
         excludedApps = loadExcludedApps()
         alwaysFullscreenApps = loadAppList(forKey: "alwaysFullscreenApps")
+        if let data = UserDefaults.standard.data(forKey: "appLayoutRules"), // 新偏好独立保存，兼容已有的单边留白配置。
+           let rules = try? JSONDecoder().decode([AppLayoutRule].self, from: data) { // 恢复规则顺序和编辑标识。
+            appLayoutRules = rules.filter { $0.margins.isValid } // 跳过无法提供有效窗口区域的记录。
+        } // 完成规则恢复。
         automaticallyPositionsDock = UserDefaults.standard.object(forKey: "automaticallyPositionsDock") as? Bool ?? true
         automaticallyControlsDockAutohide =
             UserDefaults.standard.object(forKey: "automaticallyControlsDockAutohide") as? Bool ?? false
@@ -252,6 +258,37 @@ final class HotKeyPreferences: ObservableObject {
     }
 
     // MARK: - App list persistence
+
+    /// 返回指定应用与目标屏的唯一规则；缺少应用标识或没有对应规则时交回原智能布局。
+    func appLayoutRule(for bundleID: String?, on display: AppLayoutDisplay) -> AppLayoutRule? { // 两个条件均匹配才使用专属边距。
+        appLayoutRules.first { $0.app.bundleID == bundleID && $0.display.id == display.id } // 名称变化不影响正常标识匹配。
+    } // 结束应用布局查询。
+
+    /// 保存新增或编辑的规则，拒绝无效边距及重复的应用与显示器组合，编辑时保留原有顺序。
+    func saveAppLayoutRule(_ rule: AppLayoutRule) -> Bool { // 返回保存结果供编辑窗口决定是否关闭。
+        guard rule.margins.isValid else { return false } // 无效输入不能写入偏好。
+        if let existing = appLayoutRule(for: rule.app.bundleID, on: rule.display), existing.id != rule.id { return false } // 保护已存在的另一条规则。
+        var rules = appLayoutRules // 在新列表上完成整条修改再发布。
+        if let index = rules.firstIndex(where: { $0.id == rule.id }) { // 编辑已保存的规则。
+            rules[index] = rule // 替换应用、目标屏及四边。
+        } else { // 新规则放到列表末尾。
+            rules.append(rule) // 保留其他规则的位置。
+        } // 完成新增或替换。
+        return persistAppLayoutRules(rules) // 统一写入并发布设置变更。
+    } // 结束应用规则保存。
+
+    /// 按列表行的唯一标识移除一条规则，保留同一应用在其他屏幕上的配置。
+    func removeAppLayoutRule(_ rule: AppLayoutRule) { // 删除后该组合回到默认智能布局。
+        _ = persistAppLayoutRules(appLayoutRules.filter { $0.id != rule.id }) // 发布已移除目标项的列表。
+    } // 结束规则删除。
+
+    /// 先编码整组规则再同时更新偏好和界面，编码失败时保留上次保存的内容。
+    private func persistAppLayoutRules(_ rules: [AppLayoutRule]) -> Bool { // 增删改共用一个持久化入口。
+        guard let data = try? JSONEncoder().encode(rules) else { return false } // 确认所有规则可以序列化。
+        UserDefaults.standard.set(data, forKey: "appLayoutRules") // 使用独立键存储规则列表。
+        appLayoutRules = rules // 使设置页和布局控制器看到同一份结果。
+        return true // 通知调用方写入已完成。
+    } // 结束规则持久化。
 
     private func loadExcludedApps() -> [ExcludedApp] {
         loadAppList(forKey: "excludedApps")

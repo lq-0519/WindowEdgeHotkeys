@@ -104,19 +104,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func handle(action: HotKeyAction) {
         switch action {
         case .smartLayout:
-            performSmartLayout()
+            controller.applySmartLayout() // 用前台窗口及鼠标所在屏查询智能布局规则。
         case .maximizeHeight:
             controller.maximizeHeight()
         }
-    }
-
-    private func performSmartLayout() {
-        let prefs = HotKeyPreferences.shared
-        controller.applySmartLayout(
-            designatedName: prefs.designatedDisplayName,
-            marginDirection: prefs.marginDirection,
-            marginPercent: prefs.marginPercent
-        )
     }
 
     @objc private func requestAccessibilityPermission() {
@@ -157,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func applySmartLayout() {
-        performSmartLayout()
+        controller.applySmartLayout() // 菜单与快捷键共用跟随鼠标选屏的布局入口。
     }
 
     @objc private func quitApp() {

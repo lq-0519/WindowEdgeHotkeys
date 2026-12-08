@@ -551,7 +551,7 @@ final class DockPositionController: NSObject, ObservableObject {
     }
 
     /// Dock 隐藏或显示后确认实值，并要求连续两次屏幕快照一致；显示时还须确认目标边缘已预留空间。
-    /// 隐藏时只铺满内建屏，显示时按稳定快照重排区域变化的屏幕，保留每个窗口原本的屏幕归属。
+    /// 隐藏时只重排内建屏，显示时按稳定快照重排区域变化的屏幕，窗口优先采用所在屏的应用布局规则。
     /// 最多六次区域检查；热插拔后窗口服务器与 AX 暂未同步时再进行最多两轮候选窗口重试。
     /// 连续快照稳定后立即执行；可被硬件、睡眠和偏好事件取消，不建立后台轮询。
     private func scheduleWindowMaximization(
@@ -660,7 +660,7 @@ final class DockPositionController: NSObject, ObservableObject {
             self.recordWindowLayoutRequest(snapshots: snapshots, affectedIDs: affectedIDs,
                                            autohide: expectedAutohide, position: position, reason: reason)
             self.statusText = expectedAutohide
-                ? "程序坞已隐藏，正在铺满当前 Space 的窗口…"
+                ? "程序坞已隐藏，正在布局当前 Space 的窗口…" // 内建屏窗口也可能采用应用专属留白。
                 : "程序坞已显示，正在智能布局受影响屏幕的窗口…"
             self.windowController.applySmartLayoutToVisibleWindowsOnCurrentSpace(
                 screenLayouts: snapshots, affectedDisplayIDs: affectedIDs, dockAutohide: expectedAutohide

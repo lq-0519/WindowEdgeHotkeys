@@ -35,7 +35,7 @@ xcrun swiftc -O -target "$(uname -m)-apple-macosx13.0" \
     -import-objc-header LidStateMonitorBridge.h \
     WindowEdgeHotkeysApp.swift AppDelegate.swift HotKeyManager.swift AccessibilityPermission.swift \
     ScreenDetector.swift LidStateMonitor.swift DockPositionController.swift WindowEdgeController.swift SettingsView.swift HotKeyPreferences.swift LoginItemManager.swift \
-    -o "$APP_DIR/Contents/MacOS/WindowEdgeHotkeys"
+    AppLayoutRule.swift AppLayoutRulesSetting.swift -o "$APP_DIR/Contents/MacOS/WindowEdgeHotkeys" # 将分屏规则与设置编辑器编入交付应用。
 
 /usr/bin/codesign --force --timestamp=none --sign "$SIGNING_IDENTITY" "$APP_DIR"
 # 校验代码完整性、Bundle ID 和证书锚点；源码变化可改变代码哈希，但不能改变这个身份要求。
